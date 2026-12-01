@@ -1,0 +1,23 @@
+listen: :443
+outbound: freedom # freedom | blackhole
+# Optional ordered fallback chain; an SW hop loads another client config.
+# outbound_chain:
+#   - type: freedom
+#   - type: sw
+#     client_config: /etc/vless-sw/upstream-client.yaml
+certs:
+  - sni: decoy.example
+    cert: /etc/vless-sw/fullchain.pem
+    key: /etc/vless-sw/privkey.pem
+users:
+  - uuid: 3b24f3d0-0e5a-4d1c-b36b-3ea2f2f849d4
+    rate: 100mbps
+decoy_root: /var/www/decoy
+limits:
+  handshakes_per_ip: 5/s
+  max_streams_per_user: 256
+shaping:
+  padding: adaptive
+  cover: lite
+# Increment to revoke tickets older than the preceding epoch.
+ticket_epoch: 0

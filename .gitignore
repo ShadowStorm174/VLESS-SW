@@ -1,0 +1,9 @@
+*.exe
+*.test
+coverage.out
+/dist/
+/bin/
+/.smoke-real/
+/sw-*.exe
+/sw-*.test
+

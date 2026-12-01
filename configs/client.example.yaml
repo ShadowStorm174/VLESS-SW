@@ -1,0 +1,18 @@
+mode: balanced # | paranoid | fast
+server: sw.example.com:443
+uuid: 3b24f3d0-0e5a-4d1c-b36b-3ea2f2f849d4
+sni: decoy.example
+profile: chrome_131
+carrier: h2-tunnel # paranoid permits only h2-tunnel
+fallbacks:
+  - sni: mirror.example
+    carrier: h2-tunnel
+shaping:
+  padding: adaptive
+  cover: lite # paranoid requires aggressive
+  session_rotate: off # paranoid default: 2-10m
+  rate_cap: 100mbps # paranoid default: 30mbps
+  # heavy_profile: video # optional 2-10 MiB cover bursts
+cdn:
+  provider: cloudflare
+  ech: false

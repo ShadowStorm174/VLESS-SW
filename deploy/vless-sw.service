@@ -1,0 +1,24 @@
+[Unit]
+Description=VLESS-SW secure wrapper transport server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vless-sw
+Group=vless-sw
+ExecStart=/usr/local/bin/sw-server -config /etc/vless-sw/server.yaml
+Restart=on-failure
+RestartSec=3
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadOnlyPaths=/etc/vless-sw
+ReadOnlyPaths=/var/www/decoy
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

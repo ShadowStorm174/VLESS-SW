@@ -1,0 +1,35 @@
+{
+  "outbounds": [
+    {
+      "tag": "sw-egress",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "127.0.0.1",
+            "port": 1081,
+            "users": [
+              {
+                "id": "REPLACE_WITH_SW_CLIENT_UUID",
+                "encryption": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "none"
+      }
+    }
+  ],
+  "routing": {
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["REPLACE_WITH_RENMAWAVE_INBOUND_TAG"],
+        "outboundTag": "sw-egress"
+      }
+    ]
+  }
+}

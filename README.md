@@ -61,4 +61,3 @@ then route a selected Xray inbound to that adapter. See
 
 See [`VLESS-SW-архитектура-и-план.md`](VLESS-SW-архитектура-и-план.md) for the
 protocol design and [`CHANGELOG.md`](CHANGELOG.md) for project changes.
-
