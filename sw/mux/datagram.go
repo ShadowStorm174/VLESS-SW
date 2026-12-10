@@ -33,6 +33,8 @@ func (s *Stream) ReadDatagram() (frame.Address, []byte, error) {
 			return frame.Address{}, nil, io.EOF
 		}
 		return frame.DecodeUDPDatagram(event.data)
+	case <-s.closed:
+		return frame.Address{}, nil, io.EOF
 	case <-s.mux.done:
 		return frame.Address{}, nil, io.EOF
 	}

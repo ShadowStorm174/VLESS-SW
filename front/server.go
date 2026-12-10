@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"vless-sw/decoy"
 	"vless-sw/dispatch"
 	"vless-sw/shaping"
+	swcrypto "vless-sw/sw/crypto"
 	"vless-sw/sw/frame"
 	"vless-sw/sw/handshake"
 	"vless-sw/sw/mux"
@@ -304,6 +306,11 @@ func (s *Server) serveFrames(frames mux.FrameConn, session *handshake.Session) {
 	if err != nil {
 		return
 	}
+	streams.AcceptRaw(func(uuid [16]byte) bool {
+		expected, ok := s.Store.Secret(session.Index)
+		actual := swcrypto.SecretFromUUIDBytes(uuid)
+		return ok && subtle.ConstantTimeCompare(expected[:], actual[:]) == 1
+	})
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- streams.Serve() }()
 	_ = s.Dispatcher.Serve(streams)

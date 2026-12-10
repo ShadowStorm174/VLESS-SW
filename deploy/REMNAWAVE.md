@@ -29,10 +29,29 @@ Remnawave panel; Remnawave continues managing its regular Xray users.
 4. Validate the final Xray configuration through the Remnawave Config Profile
    editor before applying it. First test with one user or a dedicated inbound.
 
-The VLESS adapter UUID must match the SW client UUID because the server checks
-the identity carried in each VLESS_RAW request. This bridge currently supports
-TCP through the SW outbound. UDP behavior depends on the local adapter and
-selected routing path; validate it separately before routing user UDP traffic.
+By default, the VLESS adapter UUID must match the SW client UUID because the
+server checks the identity carried in each VLESS_RAW request. Set
+`local_vless_uuid` in the SW client config to accept a separate panel VLESS
+UUID locally and translate it to the SW client UUID. The local adapter maps both
+VLESS TCP streams and length-prefixed VLESS UDP packets to SW streams and UDP
+datagrams. This validates transport compatibility; the actual Remnawave Node
+profile and the target application's packet encoding still need an end-to-end
+check before routing live user traffic.
+
+## INCY / Xray-compatible client test
+
+INCY can test the SW carrier through its Xray-compatible VLESS bridge; it does
+not speak the SW wire protocol natively. Start `sw-client` with
+`-vless-listen 127.0.0.1:1081`, then import
+`configs/xray-local-vless.example.json` as a raw Xray JSON configuration in
+INCY. Keep the example's VLESS UUID identical to the SW client UUID unless
+`local_vless_uuid` is configured. The JSON
+creates a loopback SOCKS inbound at `127.0.0.1:1080` and sends its TCP and UDP
+proxy requests to the adapter. Keep both listeners on loopback.
+
+This test checks the INCY/Xray-to-adapter path and the SW carrier. For the
+Samsung test host delivered through a Remnawave subscription, see
+[Remnawave → INCY → SW](remnawave-incy.md).
 
 Remnawave documentation describes a Config Profile as a full Xray configuration
 template where inbounds and other Xray settings can be edited. Check the

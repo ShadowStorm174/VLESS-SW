@@ -39,6 +39,10 @@ func (t *Tunnel) Open(address frame.Address) (*mux.Stream, error) {
 	return t.mux.Open(address)
 }
 
+func (t *Tunnel) OpenRaw(request frame.RawRequest) (*mux.Stream, error) {
+	return t.mux.OpenRaw(request)
+}
+
 func (t *Tunnel) Close() error {
 	return t.mux.Close()
 }

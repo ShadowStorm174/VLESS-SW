@@ -18,6 +18,7 @@ import (
 	"vless-sw/config"
 	"vless-sw/session"
 	"vless-sw/socks5"
+	"vless-sw/sw/frame"
 	"vless-sw/vlesscompat"
 )
 
@@ -25,6 +26,7 @@ func main() {
 	path := flag.String("config", "client.yaml", "path to client YAML configuration")
 	listen := flag.String("listen", "127.0.0.1:1080", "local SOCKS5 listen address")
 	vlessListen := flag.String("vless-listen", "", "optional local VLESS_RAW TCP adapter address, e.g. 127.0.0.1:1081")
+	bindInterface := flag.String("bind-interface", "", "outbound TCP network interface (Linux/Android), e.g. wlan0")
 	rootCA := flag.String("root-ca", "", "PEM CA certificate for a private test or deployment CA")
 	check := flag.Bool("check", false, "validate configuration and exit")
 	flag.Parse()
@@ -41,6 +43,12 @@ func main() {
 	coordinator, err := client.New(cfg)
 	if err != nil {
 		fatal("client setup: ", err)
+	}
+	if *bindInterface != "" {
+		coordinator.Dialer, err = interfaceDialer(*bindInterface)
+		if err != nil {
+			fatal("bind interface: ", err)
+		}
 	}
 	if *rootCA != "" {
 		pem, err := os.ReadFile(*rootCA)
@@ -86,7 +94,28 @@ func main() {
 		}
 		defer listener.Close()
 		fmt.Printf("VLESS_RAW adapter listening on %s\n", *vlessListen)
-		if err := (&vlesscompat.Bridge{Tunnel: rawTunnel}).Serve(ctx, listener); err != nil {
+		bridge := &vlesscompat.Bridge{Tunnel: rawTunnel}
+		if cfg.LocalVLESSUUID != "" {
+			local, err := frame.UUIDFromString(cfg.LocalVLESSUUID)
+			if err != nil {
+				fatal("invalid local VLESS identity: ", err)
+			}
+			remote, err := frame.UUIDFromString(cfg.UUID)
+			if err != nil {
+				fatal("invalid SW identity: ", err)
+			}
+			bridge.Identity = &vlesscompat.Identity{Local: local, Remote: remote}
+		}
+		if active, ok := managed.(interface{ Done() <-chan struct{} }); ok {
+			go func() {
+				select {
+				case <-active.Done():
+					stop()
+				case <-ctx.Done():
+				}
+			}()
+		}
+		if err := bridge.Serve(ctx, listener); err != nil {
 			fatal("VLESS adapter: ", err)
 		}
 		return

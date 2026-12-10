@@ -19,15 +19,16 @@ const (
 )
 
 type Client struct {
-	Mode      string     `yaml:"mode" json:"mode"`
-	Server    string     `yaml:"server" json:"server"`
-	UUID      string     `yaml:"uuid" json:"uuid"`
-	SNI       string     `yaml:"sni" json:"sni"`
-	Profile   string     `yaml:"profile" json:"profile"`
-	Carrier   string     `yaml:"carrier" json:"carrier"`
-	Fallbacks []Fallback `yaml:"fallbacks" json:"fallbacks,omitempty"`
-	Shaping   Shaping    `yaml:"shaping" json:"shaping"`
-	CDN       CDN        `yaml:"cdn" json:"cdn"`
+	Mode           string     `yaml:"mode" json:"mode"`
+	Server         string     `yaml:"server" json:"server"`
+	UUID           string     `yaml:"uuid" json:"uuid"`
+	LocalVLESSUUID string     `yaml:"local_vless_uuid,omitempty" json:"local_vless_uuid,omitempty"`
+	SNI            string     `yaml:"sni" json:"sni"`
+	Profile        string     `yaml:"profile" json:"profile"`
+	Carrier        string     `yaml:"carrier" json:"carrier"`
+	Fallbacks      []Fallback `yaml:"fallbacks" json:"fallbacks,omitempty"`
+	Shaping        Shaping    `yaml:"shaping" json:"shaping"`
+	CDN            CDN        `yaml:"cdn" json:"cdn"`
 }
 
 type Fallback struct {

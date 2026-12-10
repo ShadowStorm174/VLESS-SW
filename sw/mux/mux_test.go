@@ -2,6 +2,7 @@ package mux
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -197,5 +198,33 @@ func TestMuxCloseUnblocksAccept(t *testing.T) {
 	}
 	if _, err := client.Accept(); err != ErrClosed {
 		t.Fatalf("Accept error = %v", err)
+	}
+}
+
+func TestMuxClosingUDPStreamUnblocksReadDatagram(t *testing.T) {
+	client, server := connectedMux(t)
+	clientStream, err := client.Open(frame.Address{Command: frame.CommandUDP, Port: 53, Host: "example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverStream, err := server.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readDone := make(chan error, 1)
+	go func() {
+		_, _, err := serverStream.ReadDatagram()
+		readDone <- err
+	}()
+	if err := clientStream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-readDone:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("ReadDatagram error = %v, want EOF", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("closing a UDP stream did not unblock ReadDatagram")
 	}
 }

@@ -29,6 +29,8 @@ type Stream struct {
 	address     frame.Address
 	raw         bool
 	events      chan streamEvent
+	closed      chan struct{}
+	closeOnce   sync.Once
 	readBuf     []byte
 	writeMu     sync.Mutex
 	writeClosed bool
@@ -52,6 +54,8 @@ func (s *Stream) Read(p []byte) (int, error) {
 				return 0, io.EOF
 			}
 			s.readBuf = event.data
+		case <-s.closed:
+			return 0, io.EOF
 		case <-s.mux.done:
 			return 0, io.EOF
 		}
@@ -260,7 +264,7 @@ func (m *Mux) openStream(address frame.Address) (*Stream, error) {
 			m.nextID = 1
 		}
 	}
-	stream := &Stream{mux: m, id: id, address: address, events: make(chan streamEvent, 32)}
+	stream := &Stream{mux: m, id: id, address: address, events: make(chan streamEvent, 32), closed: make(chan struct{})}
 	m.streams[id] = stream
 	return stream, nil
 }
@@ -363,7 +367,7 @@ func (m *Mux) accept(id uint32, address frame.Address, raw bool) error {
 		m.mu.Unlock()
 		return ErrTooManyStreams
 	}
-	stream := &Stream{mux: m, id: id, address: address, raw: raw, events: make(chan streamEvent, 32)}
+	stream := &Stream{mux: m, id: id, address: address, raw: raw, events: make(chan streamEvent, 32), closed: make(chan struct{})}
 	m.streams[id] = stream
 	m.mu.Unlock()
 	select {
@@ -395,18 +399,26 @@ func (m *Mux) withStream(id uint32, fn func(*Stream)) {
 func (s *Stream) deliver(event streamEvent) {
 	select {
 	case s.events <- event:
+	case <-s.closed:
 	case <-s.mux.done:
 	}
 }
 
+func (s *Stream) markClosed() {
+	s.closeOnce.Do(func() { close(s.closed) })
+}
+
 func (m *Mux) remove(id uint32) {
 	m.mu.Lock()
-	_, existed := m.streams[id]
+	stream, existed := m.streams[id]
 	delete(m.streams, id)
 	if existed {
 		m.quota.Release(m.user)
 	}
 	m.mu.Unlock()
+	if existed {
+		stream.markClosed()
+	}
 }
 
 func (m *Mux) shutdown(err error) {
@@ -416,9 +428,10 @@ func (m *Mux) shutdown(err error) {
 		m.errMu.Unlock()
 		close(m.done)
 		m.mu.Lock()
-		for id := range m.streams {
+		for id, stream := range m.streams {
 			delete(m.streams, id)
 			m.quota.Release(m.user)
+			stream.markClosed()
 		}
 		m.mu.Unlock()
 	})

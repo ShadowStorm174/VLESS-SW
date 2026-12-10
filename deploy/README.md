@@ -1,5 +1,8 @@
 # Deployment
 
+For the Android INCY test subscription and Remnawave access sync, see
+[Remnawave → INCY → SW](remnawave-incy.md).
+
 ## Install from source on Linux
 
 From a checked out repository, run `sudo bash ./scripts/install.sh`. To fetch an
@@ -98,8 +101,10 @@ configuration is in `configs/xray-local-vless.example.json`. This local link
 uses plaintext VLESS over loopback, so keep the listener bound to `127.0.0.1`.
 The VLESS request UUID must match the UUID
 in `client.yaml`; this is required because the SW server verifies the identity
-inside each VLESS_RAW request against the authenticated SW session. The
-existing SOCKS5 listener remains the default when `-vless-listen` is omitted.
+inside each VLESS_RAW request against the authenticated SW session. The bridge
+supports TCP streams and VLESS UDP-over-TCP packet framing mapped to SW UDP
+datagrams. The existing SOCKS5 listener remains the default when
+`-vless-listen` is omitted.
 
 ## Remnawave
 
@@ -115,7 +120,7 @@ Xray bridge, not a native VLESS-SW protocol implementation in the panel.
 - If nginx owns public port 443, confirm the SW backend listens only on `127.0.0.1:8443` and that both TCP and UDP proxy listeners are enabled.
 - For a local client, use `sw-client -config client.yaml -check` before starting SOCKS5 or `-vless-listen` mode.
 - Confirm the VLESS_RAW request UUID matches the client UUID; mismatches are rejected by the authenticated SW server.
-- For UDP, check that UDP/443 reaches the server and that the configured outbound supports UDP. `SWOutbound` currently supports TCP only.
+- For VLESS bridge UDP, check that the client reaches the local adapter over TCP and that the SW server's outbound permits UDP. The separate `dispatch.SWOutbound` chain hop still supports TCP only.
 
 ## External decoy probe
 
