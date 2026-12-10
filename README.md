@@ -44,6 +44,9 @@ and VLESS adapter details.
 
 ## Remnawave / Xray bridge
 
+Русская пошаговая инструкция для хоста `NL · SW` в подписке Remnawave и
+INCY на Android: [развёртывание Remnawave + INCY](deploy/REMNAWAVE_INCY_RU.md).
+
 Remnawave does not load a native VLESS-SW protocol implementation. Run
 `sw-client` beside the Remnawave Node with its VLESS adapter bound to loopback,
 then route a selected Xray inbound to that adapter. See

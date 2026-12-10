@@ -26,6 +26,8 @@ func main() {
 	path := flag.String("config", "client.yaml", "path to client YAML configuration")
 	listen := flag.String("listen", "127.0.0.1:1080", "local SOCKS5 listen address")
 	vlessListen := flag.String("vless-listen", "", "optional local VLESS_RAW TCP adapter address, e.g. 127.0.0.1:1081")
+	vlessTLSCert := flag.String("vless-tls-cert", "", "PEM certificate for the local VLESS adapter TLS listener")
+	vlessTLSKey := flag.String("vless-tls-key", "", "PEM private key for the local VLESS adapter TLS listener")
 	bindInterface := flag.String("bind-interface", "", "outbound TCP network interface (Linux/Android), e.g. wlan0")
 	rootCA := flag.String("root-ca", "", "PEM CA certificate for a private test or deployment CA")
 	check := flag.Bool("check", false, "validate configuration and exit")
@@ -93,7 +95,20 @@ func main() {
 			fatal("VLESS adapter listen: ", err)
 		}
 		defer listener.Close()
-		fmt.Printf("VLESS_RAW adapter listening on %s\n", *vlessListen)
+		if (*vlessTLSCert == "") != (*vlessTLSKey == "") {
+			fatal("VLESS adapter TLS: ", errors.New("certificate and key must be provided together"))
+		}
+		if *vlessTLSCert != "" {
+			pair, err := tls.LoadX509KeyPair(*vlessTLSCert, *vlessTLSKey)
+			if err != nil {
+				fatal("VLESS adapter TLS: ", err)
+			}
+			listener = tls.NewListener(listener, &tls.Config{
+				Certificates: []tls.Certificate{pair},
+				MinVersion:   tls.VersionTLS13,
+			})
+		}
+		fmt.Printf("VLESS_RAW adapter listening on %s (TLS=%t)\n", *vlessListen, *vlessTLSCert != "")
 		bridge := &vlesscompat.Bridge{Tunnel: rawTunnel}
 		if cfg.LocalVLESSUUID != "" {
 			local, err := frame.UUIDFromString(cfg.LocalVLESSUUID)

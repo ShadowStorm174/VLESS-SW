@@ -5,9 +5,11 @@ package vlesscompat
 import (
 	"context"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"sync"
 
@@ -60,6 +62,9 @@ func (b *Bridge) serveConn(conn net.Conn) {
 	defer conn.Close()
 	request, err := frame.ReadRawRequest(conn)
 	if err != nil {
+		if _, ok := conn.(*tls.Conn); ok {
+			log.Printf("local VLESS TLS/read: %v", err)
+		}
 		return
 	}
 	if identity := b.Identity; identity != nil {

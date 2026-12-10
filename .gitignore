@@ -4,5 +4,8 @@ coverage.out
 /dist/
 /bin/
 /.smoke-real/
+/private/
+/client.yaml
+/server.yaml
 /sw-*.exe
 /sw-*.test

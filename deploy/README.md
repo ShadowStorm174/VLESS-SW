@@ -1,7 +1,8 @@
 # Deployment
 
 For the Android INCY test subscription and Remnawave access sync, see
-[Remnawave → INCY → SW](remnawave-incy.md).
+[the Russian deployment guide](REMNAWAVE_INCY_RU.md) or the
+[short English overview](remnawave-incy.md).
 
 ## Install from source on Linux
 
