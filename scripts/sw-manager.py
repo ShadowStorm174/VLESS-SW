@@ -494,12 +494,40 @@ def show_host(name):
     print("          unset streamSettings.tlsSettings.fingerprint")
 
 
+def uninstall(name):
+    require_root()
+    manifest = read_manifest(name)
+    directory = instance_dir(name)
+    executable_dir = BIN_BASE / name
+    if directory.is_symlink() or executable_dir.is_symlink():
+        raise ValueError("Каталог установки является ссылкой; удаление отменено")
+    if directory.resolve().parent != BASE.resolve() or executable_dir.resolve().parent != BIN_BASE.resolve():
+        raise ValueError("Путь выходит за пределы управляемых каталогов")
+    print(f"Будут удалены только служба SW {name}, её файлы и личный пакет Android.")
+    print(f"Пользователь {manifest['username']}, панель Remnawave и Caddy не затрагиваются.")
+    if ask("Для удаления введите имя установки") != name:
+        print("Отменено")
+        return
+    for timer in (f"vless-sw-{name}-sync.timer", f"vless-sw-{name}-cert.timer"):
+        run("systemctl", "disable", "--now", timer)
+    run("systemctl", "stop", service(name), check=False)
+    for unit in (service(name), f"vless-sw-{name}-sync.service",
+                 f"vless-sw-{name}-sync.timer", f"vless-sw-{name}-cert.service",
+                 f"vless-sw-{name}-cert.timer"):
+        (UNITS / unit).unlink(missing_ok=True)
+    run("systemctl", "daemon-reload")
+    (BUNDLES / f"{name}-android.zip").unlink(missing_ok=True)
+    shutil.rmtree(directory)
+    shutil.rmtree(executable_dir)
+    print(f"Удалён инстанс {name}. Host Remnawave, если он создан, удалите в панели.")
+
+
 def menu():
     require_root()
     while True:
         names = sorted(p.name for p in BASE.iterdir() if (p / "install.json").is_file()) if BASE.exists() else []
         print("\nSW + Remnawave | установки: " + (", ".join(names) or "нет"))
-        print("1. Установить отдельный SW\n2. Статус\n3. Журнал\n4. Перезапуск\n5. Обновить из Git\n6. Создать пакет Android\n7. Параметры Host Remnawave\n0. Выход")
+        print("1. Установить отдельный SW\n2. Статус\n3. Журнал\n4. Перезапуск\n5. Обновить из Git\n6. Создать пакет Android\n7. Параметры Host Remnawave\n8. Удалить инстанс SW\n0. Выход")
         choice = ask("Выбор")
         if choice == "0":
             return
@@ -516,6 +544,7 @@ def menu():
             elif choice == "5": update(name)
             elif choice == "6": print(generate_bundle(name, read_manifest(name)))
             elif choice == "7": show_host(name)
+            elif choice == "8": uninstall(name)
             else: print("Неизвестный пункт")
         except (ValueError, OSError, subprocess.CalledProcessError, RuntimeError) as error:
             print(f"Ошибка: {error}", file=sys.stderr)
@@ -523,7 +552,7 @@ def menu():
 
 def main():
     parser = argparse.ArgumentParser(description="Управление SW рядом с Remnawave")
-    parser.add_argument("command", nargs="?", choices=["install", "status", "logs", "restart", "update", "export", "host", "cert-sync"])
+    parser.add_argument("command", nargs="?", choices=["install", "status", "logs", "restart", "update", "export", "host", "uninstall", "cert-sync"])
     parser.add_argument("name", nargs="?")
     args = parser.parse_args()
     if not args.command:
@@ -545,6 +574,7 @@ def main():
         require_root()
         print(generate_bundle(args.name, read_manifest(args.name)))
     elif args.command == "host": show_host(args.name)
+    elif args.command == "uninstall": uninstall(args.name)
     elif args.command == "cert-sync": cert_sync(args.name)
 
 
