@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"io"
 	"net"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	quiccarrier "vless-sw/carrier/quic"
 	"vless-sw/config"
+	"vless-sw/socks5"
 	"vless-sw/sw/frame"
 	"vless-sw/sw/mux"
 )
@@ -126,6 +128,69 @@ func TestUDPRelayAcrossCarriers(t *testing.T) {
 	}
 }
 
+func TestSOCKS5UDPAssociationAcrossSW(t *testing.T) {
+	environment := newEnvironment(t)
+	tunnel := environment.connect(t, config.CarrierRawStream)
+	echo := listenUDPEcho(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer listener.Close()
+	go func() { _ = (&socks5.Server{Tunnel: tunnel}).Serve(ctx, listener) }()
+	control, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	_ = control.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := control.Write([]byte{5, 1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	var greeting [2]byte
+	if _, err := io.ReadFull(control, greeting[:]); err != nil {
+		t.Fatal(err)
+	}
+	if greeting != [2]byte{5, 0} {
+		t.Fatalf("SOCKS5 greeting: %x", greeting)
+	}
+	if _, err := control.Write([]byte{5, 3, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	var reply [10]byte
+	if _, err := io.ReadFull(control, reply[:]); err != nil {
+		t.Fatal(err)
+	}
+	if reply[0] != 5 || reply[1] != 0 || reply[3] != 1 {
+		t.Fatalf("UDP ASSOCIATE: %x", reply)
+	}
+	relay := &net.UDPAddr{IP: net.IP(reply[4:8]), Port: int(binary.BigEndian.Uint16(reply[8:10]))}
+	udp, err := net.DialUDP("udp", nil, relay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	target := echo.LocalAddr().(*net.UDPAddr)
+	packet := []byte{0, 0, 0, 1}
+	packet = append(packet, target.IP.To4()...)
+	packet = binary.BigEndian.AppendUint16(packet, uint16(target.Port))
+	packet = append(packet, []byte("sw-udp-association")...)
+	if _, err := udp.Write(packet); err != nil {
+		t.Fatal(err)
+	}
+	_ = udp.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buffer := make([]byte, 1500)
+	n, err := udp.Read(buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 10 || string(buffer[10:n]) != "sw-udp-association" {
+		t.Fatalf("SOCKS5 UDP echo: %x", buffer[:n])
+	}
+}
+
 func assertTCPEcho(t *testing.T, tunnel openedTunnel, target string, message []byte) {
 	t.Helper()
 	host, portText, _ := net.SplitHostPort(target)
@@ -168,3 +233,4 @@ func listenUDPEcho(t *testing.T) net.PacketConn {
 	t.Cleanup(func() { _ = connection.Close() })
 	return connection
 }
+
