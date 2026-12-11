@@ -60,8 +60,12 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 func (s *Server) handle(connection net.Conn) {
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
-	address, err := negotiate(connection)
+	command, address, err := negotiate(connection)
 	if err != nil {
+		return
+	}
+	if command == 3 {
+		s.handleUDP(connection)
 		return
 	}
 	stream, err := s.Tunnel.Open(address)
@@ -91,18 +95,18 @@ func (s *Server) handle(connection net.Conn) {
 	wg.Wait()
 }
 
-func negotiate(connection net.Conn) (frame.Address, error) {
+func negotiate(connection net.Conn) (byte, frame.Address, error) {
 	var address frame.Address
 	var header [2]byte
 	if _, err := io.ReadFull(connection, header[:]); err != nil {
-		return address, err
+		return 0, address, err
 	}
 	if header[0] != 5 || header[1] == 0 {
-		return address, errors.New("invalid SOCKS5 greeting")
+		return 0, address, errors.New("invalid SOCKS5 greeting")
 	}
 	methods := make([]byte, int(header[1]))
 	if _, err := io.ReadFull(connection, methods); err != nil {
-		return address, err
+		return 0, address, err
 	}
 	accepted := false
 	for _, method := range methods {
@@ -112,60 +116,64 @@ func negotiate(connection net.Conn) (frame.Address, error) {
 	}
 	if !accepted {
 		_, _ = connection.Write([]byte{5, 0xff})
-		return address, errors.New("SOCKS5 no-authentication method unavailable")
+		return 0, address, errors.New("SOCKS5 no-authentication method unavailable")
 	}
 	if _, err := connection.Write([]byte{5, 0}); err != nil {
-		return address, err
+		return 0, address, err
 	}
 	var request [4]byte
 	if _, err := io.ReadFull(connection, request[:]); err != nil {
-		return address, err
+		return 0, address, err
 	}
 	if request[0] != 5 || request[2] != 0 {
-		return address, errors.New("invalid SOCKS5 request")
+		return 0, address, errors.New("invalid SOCKS5 request")
 	}
-	if request[1] != 1 {
+	if request[1] != 1 && request[1] != 3 {
 		_ = writeReply(connection, 7)
-		return address, errors.New("only SOCKS5 CONNECT is supported")
+		return 0, address, errors.New("unsupported SOCKS5 command")
 	}
 	switch request[3] {
 	case 1:
 		var raw [4]byte
 		if _, err := io.ReadFull(connection, raw[:]); err != nil {
-			return address, err
+			return 0, address, err
 		}
 		address.Host = net.IP(raw[:]).String()
 	case 3:
 		var length [1]byte
 		if _, err := io.ReadFull(connection, length[:]); err != nil {
-			return address, err
+			return 0, address, err
 		}
 		if length[0] == 0 {
-			return address, errors.New("empty SOCKS5 domain")
+			return 0, address, errors.New("empty SOCKS5 domain")
 		}
 		raw := make([]byte, int(length[0]))
 		if _, err := io.ReadFull(connection, raw); err != nil {
-			return address, err
+			return 0, address, err
 		}
 		address.Host = string(raw)
 	case 4:
 		var raw [16]byte
 		if _, err := io.ReadFull(connection, raw[:]); err != nil {
-			return address, err
+			return 0, address, err
 		}
 		address.Host = net.IP(raw[:]).String()
 	default:
-		return address, fmt.Errorf("invalid SOCKS5 address type %d", request[3])
+		return 0, address, fmt.Errorf("invalid SOCKS5 address type %d", request[3])
 	}
 	if _, err := io.ReadFull(connection, header[:]); err != nil {
-		return address, err
+		return 0, address, err
 	}
 	address.Port = binary.BigEndian.Uint16(header[:])
 	address.Command = frame.CommandTCP
-	return address, nil
+	if request[1] == 1 && address.Port == 0 {
+		return 0, address, errors.New("SOCKS5 CONNECT port is zero")
+	}
+	return request[1], address, nil
 }
 
 func writeReply(writer io.Writer, status byte) error {
 	_, err := writer.Write([]byte{5, status, 0, 1, 0, 0, 0, 0, 0, 0})
 	return err
 }
+
