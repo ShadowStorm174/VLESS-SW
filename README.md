@@ -44,6 +44,10 @@ and VLESS adapter details.
 
 ## Remnawave / Xray bridge
 
+Для существующего сервера Remnawave: [интерактивный установщик SW и
+приложение-компаньон на Kotlin](deploy/INSTALLER_RU.md). Команда `swctl`
+создаёт отдельную службу и личный пакет Android.
+
 Русская пошаговая инструкция для хоста `NL · SW` в подписке Remnawave и
 INCY на Android: [развёртывание Remnawave + INCY](deploy/REMNAWAVE_INCY_RU.md).
 

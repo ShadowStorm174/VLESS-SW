@@ -13,7 +13,25 @@ import subprocess
 import tempfile
 import uuid
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+
+def load_config(path):
+    data = path.read_text()
+    if yaml is None:
+        return json.loads(data)
+    return yaml.safe_load(data)
+
+
+def dump_config(data, handle):
+    if yaml is None:
+        json.dump(data, handle, indent=2)
+        handle.write("\n")
+    else:
+        yaml.safe_dump(data, handle, sort_keys=False)
 
 
 def main():
@@ -37,7 +55,7 @@ def main():
     if status not in {"ACTIVE", "DISABLED", "EXPIRED", "LIMITED"}:
         raise RuntimeError(f"unexpected Remnawave status: {status!r}")
 
-    current = yaml.safe_load(args.config.read_text())
+    current = load_config(args.config)
     wanted = [{"uuid": sw_uuid}] if status == "ACTIVE" else []
     same = current.get("users") == wanted
     if same:
@@ -60,7 +78,7 @@ def main():
         delete=False,
     ) as handle:
         temp_path = pathlib.Path(handle.name)
-        yaml.safe_dump(current, handle, sort_keys=False)
+        dump_config(current, handle)
     try:
         os.chown(temp_path, stat.st_uid, stat.st_gid)
         os.chmod(temp_path, stat.st_mode & 0o777)

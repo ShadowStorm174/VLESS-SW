@@ -1,5 +1,8 @@
 # Deployment
 
+For an existing Remnawave installation, use the
+[Russian interactive installer and Android companion guide](INSTALLER_RU.md).
+
 For the Android INCY test subscription and Remnawave access sync, see
 [the Russian deployment guide](REMNAWAVE_INCY_RU.md) or the
 [short English overview](remnawave-incy.md).
