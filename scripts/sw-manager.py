@@ -122,9 +122,12 @@ def build(package, output, goos, goarch):
         run("go", "build", "-trimpath", "-o", str(output), package, env=env)
     elif shutil.which("docker"):
         cache = pathlib.Path("/var/cache/vless-sw/go")
+        build_cache = pathlib.Path("/var/cache/vless-sw/build")
         cache.mkdir(parents=True, exist_ok=True)
+        build_cache.mkdir(parents=True, exist_ok=True)
         run("docker", "run", "--rm", "-v", f"{REPO}:/src:ro",
             "-v", f"{output.parent}:/out", "-v", f"{cache}:/go/pkg/mod",
+            "-v", f"{build_cache}:/root/.cache/go-build",
             "-w", "/src", "-e", f"GOOS={goos}", "-e", f"GOARCH={goarch}",
             "-e", "CGO_ENABLED=0", GO_IMAGE, "go", "build", "-trimpath",
             "-o", f"/out/{output.name}", package)
@@ -469,24 +472,34 @@ def update(name):
         build("./cmd/sw-client", stage / "sw-client-android-arm64", "android", "arm64")
         run(str(stage / "sw-server"), "-config", str(instance_dir(name) / "server.yaml"), "-check")
         target = BIN_BASE / name
-        previous = target / "sw-server.previous"
-        shutil.copy2(target / "sw-server", previous)
+        replacements = {
+            "sw-server": stage / "sw-server",
+            "sw-client-android-arm64": stage / "sw-client-android-arm64",
+            "remnawave-sw-sync.py": REPO / "scripts/remnawave-sw-sync.py",
+        }
         was_active = run("systemctl", "is-active", "--quiet", service(name), check=False) == 0
         try:
-            shutil.copy2(stage / "sw-server", target / "sw-server")
-            shutil.copy2(stage / "sw-client-android-arm64", target / "sw-client-android-arm64")
-            shutil.copy2(REPO / "scripts/remnawave-sw-sync.py", target / "remnawave-sw-sync.py")
+            for filename, source in replacements.items():
+                shutil.copy2(target / filename, target / f"{filename}.previous")
+                shutil.copy2(source, target / f"{filename}.next")
+            for filename in replacements:
+                os.replace(target / f"{filename}.next", target / filename)
             if was_active:
                 run("systemctl", "restart", service(name))
                 if run("systemctl", "is-active", "--quiet", service(name), check=False):
                     raise RuntimeError("Служба не запустилась после обновления")
         except Exception:
-            shutil.copy2(previous, target / "sw-server")
+            for filename in replacements:
+                backup = target / f"{filename}.previous"
+                if backup.exists():
+                    os.replace(backup, target / filename)
             if was_active:
                 run("systemctl", "restart", service(name), check=False)
             raise
         finally:
-            previous.unlink(missing_ok=True)
+            for filename in replacements:
+                (target / f"{filename}.previous").unlink(missing_ok=True)
+                (target / f"{filename}.next").unlink(missing_ok=True)
     print(f"Обновлено: {name}; новый пакет: {generate_bundle(name, manifest)}")
 
 
