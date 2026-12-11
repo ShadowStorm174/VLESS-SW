@@ -1,0 +1,91 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def hevAar = file('libs/hev-socks5-tunnel-2.21.0.aar')
+def hevSha256 = '1bbdf035cf1185bcff63a3c8396b4949cff8cf385023d3f4d16dff786902ad34'
+tasks.register('prepareHev') {
+    doLast {
+        hevAar.parentFile.mkdirs()
+        if (!hevAar.isFile()) {
+            def temporary = file("${hevAar.absolutePath}.download")
+            try {
+                def curl = System.getProperty('os.name').toLowerCase().contains('windows') ? 'curl.exe' : 'curl'
+                def process = new ProcessBuilder(curl, '-fL', '--retry', '3',
+                    'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar',
+                    '-o', temporary.absolutePath).inheritIO().start()
+                if (process.waitFor() != 0) throw new GradleException('Не удалось скачать hev-socks5-tunnel AAR')
+                def digest = java.security.MessageDigest.getInstance('SHA-256')
+                temporary.withInputStream { input ->
+                    byte[] buffer = new byte[8192]
+                    int count
+                    while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count)
+                }
+                if (digest.digest().encodeHex().toString() != hevSha256) {
+                    throw new GradleException('Неверный SHA-256 hev-socks5-tunnel AAR')
+                }
+                if (!temporary.renameTo(hevAar)) throw new GradleException('Не удалось сохранить hev-socks5-tunnel AAR')
+            } finally {
+                temporary.delete()
+            }
+        }
+        def actual = java.security.MessageDigest.getInstance('SHA-256').digest(hevAar.bytes).encodeHex().toString()
+        if (actual != hevSha256) throw new GradleException('Неверный SHA-256 hev-socks5-tunnel AAR')
+    }
+}
+
+android {
+    namespace 'quest.pagebound.swvpn'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'quest.pagebound.swvpn'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '0.2.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    sourceSets {
+        main.jniLibs.srcDir "$buildDir/generated/swJniLibs"
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/libswclient.so']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+dependencies {
+    implementation files('libs/hev-socks5-tunnel-2.21.0.aar')
+}
+
+tasks.register('buildSwClient', Exec) {
+    def output = file("$buildDir/generated/swJniLibs/arm64-v8a/libswclient.so")
+    inputs.files(fileTree('../..') {
+        include 'go.mod', 'go.sum', '**/*.go'
+        exclude 'android-companion/**'
+    })
+    outputs.file(output)
+    doFirst { output.parentFile.mkdirs() }
+    workingDir file('../..')
+    executable System.getenv('GO_EXECUTABLE') ?: 'go'
+    args 'build', '-trimpath', '-o', output.absolutePath, './cmd/sw-client'
+    environment 'GOOS', 'android'
+    environment 'GOARCH', 'arm64'
+    environment 'CGO_ENABLED', '0'
+}
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('buildSwClient'), tasks.named('prepareHev')
+}
+
