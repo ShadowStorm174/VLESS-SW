@@ -1,11 +1,11 @@
 # Deployment
 
 For an existing Remnawave installation, use the
-[Russian interactive installer and Android companion guide](INSTALLER_RU.md).
-
-For the Android INCY test subscription and Remnawave access sync, see
-[the Russian deployment guide](REMNAWAVE_INCY_RU.md) or the
-[short English overview](remnawave-incy.md).
+[Russian interactive installer guide](INSTALLER_RU.md).
+The standalone Android VPN app is developed on the
+[android-app branch](https://github.com/ShadowStorm174/VLESS-SW/tree/android-app).
+The server installer builds only SW server binaries and exports a private
+connection profile for the app.
 
 ## Install from source on Linux
 
@@ -140,3 +140,4 @@ requests the HTTPS decoy, and runs an optional nmap TLS cipher probe when nmap i
 `SW_PATH` for a decoy path, `SW_EXPECT` for a required body marker, or `SW_CURL`
 to select a particular curl binary. These checks do not establish resistance to
 all active fingerprinting or DPI systems.
+

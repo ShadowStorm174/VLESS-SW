@@ -44,12 +44,10 @@ and VLESS adapter details.
 
 ## Remnawave / Xray bridge
 
-Для существующего сервера Remnawave: [интерактивный установщик SW и
-приложение-компаньон на Kotlin](deploy/INSTALLER_RU.md). Команда `swctl`
-создаёт отдельную службу и личный пакет Android.
-
-Русская пошаговая инструкция для хоста `NL · SW` в подписке Remnawave и
-INCY на Android: [развёртывание Remnawave + INCY](deploy/REMNAWAVE_INCY_RU.md).
+Для существующего сервера Remnawave: [интерактивный установщик SW](deploy/INSTALLER_RU.md).
+Команда `swctl` создаёт отдельную службу и личный профиль подключения.
+Самостоятельное Kotlin VPN-приложение находится в [ветке android-app](https://github.com/ShadowStorm174/VLESS-SW/tree/android-app).
+APK собирается на компьютере, сервер собирает только `sw-server`.
 
 Remnawave does not load a native VLESS-SW protocol implementation. Run
 `sw-client` beside the Remnawave Node with its VLESS adapter bound to loopback,
@@ -63,8 +61,5 @@ then route a selected Xray inbound to that adapter. See
 - `scripts/run-vps-tests.ps1` — long-running TCP and UDP transport checks
   against a configured test server.
 - `scripts/run-tests.bat` — Windows entry point for the local suite.
-- [`ОТЧЁТ-М0-М7.md`](ОТЧЁТ-М0-М7.md) and [`DPI-UDP-TEST.md`](DPI-UDP-TEST.md) —
-  implementation and transport test notes.
+See [`CHANGELOG.md`](CHANGELOG.md) for project changes.
 
-See [`VLESS-SW-архитектура-и-план.md`](VLESS-SW-архитектура-и-план.md) for the
-protocol design and [`CHANGELOG.md`](CHANGELOG.md) for project changes.

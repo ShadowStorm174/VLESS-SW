@@ -236,68 +236,33 @@ def copy_decoy(source, target):
 
 
 def generate_bundle(name, manifest):
-    directory = instance_dir(name)
-    binary = BIN_BASE / name / "sw-client-android-arm64"
-    if not binary.is_file():
-        raise ValueError("Android-бинарник отсутствует; выполните обновление")
     BUNDLES.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(BUNDLES, 0o700)
     client = {
         "server": f"{manifest['public_address']}:{manifest['port']}",
-        "sni": manifest["sni"], "uuid": manifest["sw_uuid"],
-        "local_vless_uuid": manifest["panel_uuid"], "mode": "fast",
+        "sni": manifest["sni"], "uuid": manifest["sw_uuid"], "mode": "fast",
         "carrier": "h2-tunnel", "shaping": {"session_rotate": "off"},
     }
     private_ca = manifest.get("root_ca")
     cert_source = manifest.get("cert_source")
     if not private_ca and cert_source and self_signed(pathlib.Path(cert_source)):
         private_ca = cert_source
-    extra = " -root-ca server-ca.pem" if private_ca else ""
-    script = f'''$ErrorActionPreference = 'Stop'
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$adapter = Read-Host 'Сетевой интерфейс Android (Wi-Fi: wlan0; мобильный: уточните через adb shell ip -o addr) [wlan0]'
-if (-not $adapter) {{ $adapter = 'wlan0' }}
-if ($adapter -notmatch '^[A-Za-z0-9_.-]+$') {{ throw 'Недопустимое имя интерфейса' }}
-adb get-state | Out-Null
-adb shell mkdir -p /data/local/tmp/vless-sw
-foreach ($file in @('sw-client','client.yaml','local-cert.pem','local-key.pem'{",'server-ca.pem'" if private_ca else ''})) {{
-  adb push (Join-Path $here $file) ('/data/local/tmp/vless-sw/' + $file) | Out-Null
-}}
-adb shell chmod 700 /data/local/tmp/vless-sw/sw-client
-adb shell chmod 600 /data/local/tmp/vless-sw/client.yaml /data/local/tmp/vless-sw/local-key.pem
-adb shell 'pkill -f "^./sw-client" 2>/dev/null || true'
-adb shell "cd /data/local/tmp/vless-sw; nohup ./sw-client -config client.yaml{extra} -bind-interface $adapter -vless-listen 127.0.0.1:19082 -vless-tls-cert local-cert.pem -vless-tls-key local-key.pem >client.log 2>&1 < /dev/null &"
-adb shell 'pidof sw-client; tail -n 8 /data/local/tmp/vless-sw/client.log'
-Write-Host 'Теперь обновите подписку INCY при отключённом VPN и выберите NL · SW.'
-'''
-    guide = f'''SW + INCY: Android ARM64, пользователь {name}
+    guide = f'''Личный SW-профиль: {name}
 
-1. Установите SW Companion на телефон и импортируйте этот ZIP в приложении.
-   Нажмите «Запустить адаптер» и исключите SW Companion из VPN в INCY.
-2. Если нужен прежний способ: установите adb на ПК, включите USB-отладку,
-   распакуйте архив и выполните install-android.ps1 в PowerShell.
-3. В Remnawave создайте Host NL · SW: адрес 127.0.0.1, порт 19082,
-   Security Layer TLS, SNI localhost, Pinned Peer Cert SHA256:
-   {manifest['pin']}
-4. Для Host используйте отдельный внутренний сквад и формат XRAY_JSON.
-   В Xray JSON Mapper удалите settings.vnext.0.users.0.flow и
-   streamSettings.tlsSettings.fingerprint. См. deploy/REMNAWAVE_INCY_RU.md.
-5. Отключите VPN в INCY, обновите подписку, выберите NL · SW.
+Импортируйте этот ZIP в самостоятельное Android-приложение SW VPN.
+Приложение и его сборка находятся в ветке android-app репозитория VLESS-SW.
+На сервере собирается и запускается только SW-сервер.
 
-Этот архив содержит личные UUID и ключ TLS. Не публикуйте его.
-После перезагрузки телефона или смены сети запустите скрипт повторно.
+Архив содержит личный UUID. Не публикуйте его.
+При отключении пользователя Remnawave серверный доступ к SW прекращается.
 '''
     bundle = BUNDLES / f"{name}-android.zip"
     temp = BUNDLES / f".{name}-{uuid.uuid4().hex}.zip"
     try:
         with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.write(binary, "sw-client")
             archive.writestr("client.yaml", json.dumps(client, indent=2) + "\n")
-            archive.write(directory / "local" / "local-cert.pem", "local-cert.pem")
-            archive.write(directory / "local" / "local-key.pem", "local-key.pem")
             if private_ca:
                 archive.write(private_ca, "server-ca.pem")
-            archive.writestr("install-android.ps1", script)
             archive.writestr("README-RU.txt", guide)
         os.chmod(temp, 0o600)
         os.replace(temp, bundle)
@@ -348,7 +313,6 @@ def install(name=None):
         stage = pathlib.Path(temporary)
         build("./cmd/sw-server", stage / "sw-server", "linux", arch)
         build("./cmd/sw-localcert", stage / "sw-localcert", "linux", arch)
-        build("./cmd/sw-client", stage / "sw-client-android-arm64", "android", "arm64")
         if run("getent", "group", "vless-sw", check=False):
             run("groupadd", "--system", "vless-sw")
         if run("getent", "passwd", "vless-sw", check=False):
@@ -359,7 +323,7 @@ def install(name=None):
         copy_decoy(decoy, directory / "decoy")
         executable_dir = BIN_BASE / name
         executable_dir.mkdir(mode=0o755, parents=True)
-        for binary in ("sw-server", "sw-client-android-arm64"):
+        for binary in ("sw-server",):
             shutil.copy2(stage / binary, executable_dir / binary)
             os.chmod(executable_dir / binary, 0o755)
         shutil.copy2(REPO / "scripts" / "remnawave-sw-sync.py", executable_dir / "remnawave-sw-sync.py")
@@ -493,12 +457,10 @@ def update(name):
     with tempfile.TemporaryDirectory(prefix="sw-update-") as temporary:
         stage = pathlib.Path(temporary)
         build("./cmd/sw-server", stage / "sw-server", "linux", arch)
-        build("./cmd/sw-client", stage / "sw-client-android-arm64", "android", "arm64")
         validate_server_binary(stage / "sw-server", instance_dir(name) / "server.yaml", manifest["sw_uuid"])
         target = BIN_BASE / name
         replacements = {
             "sw-server": stage / "sw-server",
-            "sw-client-android-arm64": stage / "sw-client-android-arm64",
             "remnawave-sw-sync.py": REPO / "scripts/remnawave-sw-sync.py",
         }
         was_active = run("systemctl", "is-active", "--quiet", service(name), check=False) == 0
@@ -636,3 +598,4 @@ if __name__ == "__main__":
     except (ValueError, OSError, subprocess.CalledProcessError, RuntimeError) as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         sys.exit(1)
+
