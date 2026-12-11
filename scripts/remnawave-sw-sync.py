@@ -27,8 +27,8 @@ def load_config(path):
     return yaml.safe_load(data)
 
 
-def dump_config(data, handle):
-    if yaml is None:
+def dump_config(data, handle, json_style=False):
+    if yaml is None or json_style:
         json.dump(data, handle, indent=2)
         handle.write("\n")
     else:
@@ -60,6 +60,7 @@ def main():
         print("Remnawave status unavailable; revoking SW access", file=sys.stderr)
         status = "DISABLED"
 
+    json_style = args.config.read_text().lstrip().startswith("{")
     current = load_config(args.config)
     wanted = [{"uuid": sw_uuid}] if status == "ACTIVE" else []
     same = current.get("users") == wanted
@@ -83,7 +84,7 @@ def main():
         delete=False,
     ) as handle:
         temp_path = pathlib.Path(handle.name)
-        dump_config(current, handle)
+        dump_config(current, handle, json_style)
     try:
         os.chown(temp_path, stat.st_uid, stat.st_gid)
         os.chmod(temp_path, stat.st_mode & 0o777)

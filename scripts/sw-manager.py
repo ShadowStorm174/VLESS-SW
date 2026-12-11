@@ -175,6 +175,30 @@ def cert_hash(cert, key):
     return hashlib.sha256(cert.read_bytes() + key.read_bytes()).hexdigest()
 
 
+def validate_server_binary(binary, config_path, sw_uuid):
+    try:
+        current = json.loads(config_path.read_text())
+    except json.JSONDecodeError:
+        try:
+            import yaml
+        except ImportError as error:
+            raise ValueError("Для проверки старого YAML нужен python3-yaml") from error
+        current = yaml.safe_load(config_path.read_text())
+    if current.get("users"):
+        run(str(binary), "-config", str(config_path), "-check")
+        return
+    current["users"] = [{"uuid": sw_uuid}]
+    with tempfile.NamedTemporaryFile(mode="w", dir=config_path.parent,
+                                     prefix=".check-", suffix=".yaml", delete=False) as handle:
+        temporary = pathlib.Path(handle.name)
+        json.dump(current, handle)
+    try:
+        os.chmod(temporary, 0o600)
+        run(str(binary), "-config", str(temporary), "-check")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def copy_cert_pair(directory, cert, key, version):
     target = directory / "tls" / version
     target.mkdir(parents=True, mode=0o750)
@@ -362,7 +386,7 @@ def install(name=None):
                     "db_container": db_container, "panel_uuid": panel_uuid,
                     "sw_uuid": sw_uuid, "pin": pin, "decoy": str(decoy)}
         write_private(directory / "install.json", json.dumps(manifest, indent=2) + "\n")
-        run(str(executable_dir / "sw-server"), "-config", str(directory / "server.yaml"), "-check")
+        validate_server_binary(executable_dir / "sw-server", directory / "server.yaml", sw_uuid)
     unit = f'''[Unit]
 Description=Isolated SW endpoint {name}
 After=network-online.target
@@ -444,7 +468,7 @@ def cert_sync(name):
     version = uuid.uuid4().hex
     copy_cert_pair(directory, cert, key, version)
     try:
-        run(str(BIN_BASE / name / "sw-server"), "-config", str(directory / "server.yaml"), "-check")
+        validate_server_binary(BIN_BASE / name / "sw-server", directory / "server.yaml", manifest["sw_uuid"])
         if run("systemctl", "is-active", "--quiet", service(name), check=False) == 0:
             run("systemctl", "restart", service(name))
     except subprocess.CalledProcessError:
@@ -470,7 +494,7 @@ def update(name):
         stage = pathlib.Path(temporary)
         build("./cmd/sw-server", stage / "sw-server", "linux", arch)
         build("./cmd/sw-client", stage / "sw-client-android-arm64", "android", "arm64")
-        run(str(stage / "sw-server"), "-config", str(instance_dir(name) / "server.yaml"), "-check")
+        validate_server_binary(stage / "sw-server", instance_dir(name) / "server.yaml", manifest["sw_uuid"])
         target = BIN_BASE / name
         replacements = {
             "sw-server": stage / "sw-server",
