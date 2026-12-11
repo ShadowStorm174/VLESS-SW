@@ -222,6 +222,9 @@ def generate_bundle(name, manifest):
         "carrier": "h2-tunnel", "shaping": {"session_rotate": "off"},
     }
     private_ca = manifest.get("root_ca")
+    cert_source = manifest.get("cert_source")
+    if not private_ca and cert_source and self_signed(pathlib.Path(cert_source)):
+        private_ca = cert_source
     extra = " -root-ca server-ca.pem" if private_ca else ""
     script = f'''$ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
