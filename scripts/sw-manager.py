@@ -159,6 +159,15 @@ def verify_cert(cert, key):
     context.load_cert_chain(str(cert), str(key))
 
 
+def self_signed(cert):
+    if not shutil.which("openssl"):
+        return False
+    result = run("openssl", "x509", "-in", str(cert), "-noout", "-subject", "-issuer", capture=True)
+    lines = result.splitlines()
+    return len(lines) == 2 and lines[0].removeprefix("subject=").strip() == \
+        lines[1].removeprefix("issuer=").strip()
+
+
 def cert_hash(cert, key):
     return hashlib.sha256(cert.read_bytes() + key.read_bytes()).hexdigest()
 
@@ -287,6 +296,9 @@ def install(name=None):
     ca = pathlib.Path(ca_input).expanduser().resolve() if ca_input else None
     if ca and (not ca.is_file() or not os.access(ca, os.R_OK)):
         raise ValueError(f"CA PEM не найден: {ca}")
+    if ca is None and self_signed(cert):
+        ca = cert
+        print("Обнаружен самоподписанный сертификат: добавлю его в личный пакет Android.")
     decoy = pathlib.Path(ask("Каталог сайта-заглушки", "/var/www/decoy")).resolve()
     if not decoy.is_dir():
         raise ValueError(f"Каталог заглушки не найден: {decoy}")

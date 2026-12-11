@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import uuid
 
@@ -46,14 +47,18 @@ def main():
     user_id = int(state["user"])
     sw_uuid = str(uuid.UUID(state["sw"]))
     sql = f"SELECT status FROM users WHERE id = '{user_id}'"
-    result = subprocess.run(
-        ["docker", "exec", args.database_container, "psql", "-U", "postgres",
-         "-d", "postgres", "-Atc", sql],
-        check=True, capture_output=True, text=True,
-    )
-    status = result.stdout.strip()
+    try:
+        result = subprocess.run(
+            ["docker", "exec", args.database_container, "psql", "-U", "postgres",
+             "-d", "postgres", "-Atc", sql],
+            check=True, capture_output=True, text=True,
+        )
+        status = result.stdout.strip()
+    except (subprocess.CalledProcessError, OSError):
+        status = ""
     if status not in {"ACTIVE", "DISABLED", "EXPIRED", "LIMITED"}:
-        raise RuntimeError(f"unexpected Remnawave status: {status!r}")
+        print("Remnawave status unavailable; revoking SW access", file=sys.stderr)
+        status = "DISABLED"
 
     current = load_config(args.config)
     wanted = [{"uuid": sw_uuid}] if status == "ACTIVE" else []
