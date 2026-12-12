@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Base64
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -30,6 +31,7 @@ internal object SubscriptionClient {
         try {
             val status = connection.responseCode
             if (status in listOf(401, 403, 404, 410)) throw Revoked()
+            if (status == 429 || status >= 500) throw IOException("Сервер подписки вернул HTTP $status")
             require(status == 200) { "Сервер подписки вернул HTTP $status" }
             require(connection.contentLengthLong <= MAX_BYTES) { "Слишком большая подписка" }
             val content = connection.inputStream.use { input ->

@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 
@@ -166,6 +167,15 @@ class MainActivity : Activity() {
                 ProfileStore.revoke(this)
                 stopVpn()
                 runOnUiThread { toast("Подписка отключена или истекла"); refresh() }
+            } catch (error: IOException) {
+                val cached = ProfileStore.isReady(this) && ProfileStore.url(this) == link
+                runOnUiThread {
+                    if (cached && after != null) {
+                        toast("Подписка недоступна; подключаю сохранённый SW-профиль")
+                        after.invoke()
+                    } else toast("Не удалось обновить: ${error.message}")
+                    refresh()
+                }
             } catch (error: Exception) {
                 runOnUiThread { toast("Не удалось обновить: ${error.message}"); refresh() }
             } finally {
