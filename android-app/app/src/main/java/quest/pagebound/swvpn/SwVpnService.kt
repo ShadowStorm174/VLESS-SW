@@ -85,13 +85,14 @@ class SwVpnService : VpnService() {
 
     private fun runSession() {
         val profile = ProfileStore.directory(this)
+        val runtimeConfig = ProfileStore.runtimeConfig(this)
         val binary = File(applicationInfo.nativeLibraryDir, "libswclient.so")
         check(binary.canExecute()) { "SW-клиент недоступен для этой архитектуры" }
         val port = ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val ready = CountDownLatch(1)
         val command = mutableListOf(
             binary.absolutePath,
-            "-config", File(profile, "client.yaml").absolutePath,
+            "-config", runtimeConfig.absolutePath,
             "-listen", "127.0.0.1:$port"
         )
         File(profile, "server-ca.pem").takeIf { it.isFile }?.let {
@@ -120,10 +121,7 @@ class SwVpnService : VpnService() {
             .setMtu(1500)
             .addAddress("198.18.0.1", 30)
             .addRoute("0.0.0.0", 0)
-            .addAddress("fd42:42:42::1", 128)
-            .addRoute("::", 0)
             .addDnsServer("1.1.1.1")
-            .addDnsServer("2606:4700:4700::1111")
             .addDisallowedApplication(packageName)
             .establish() ?: error("Android не создал VPN-интерфейс")
         val descriptor = tunnel ?: error("VPN-интерфейс потерян")
@@ -132,7 +130,6 @@ class SwVpnService : VpnService() {
             """tunnel:
   mtu: 1500
   ipv4: 198.18.0.1
-  ipv6: 'fd42:42:42::1'
   icmp: reply
 socks5:
   address: 127.0.0.1

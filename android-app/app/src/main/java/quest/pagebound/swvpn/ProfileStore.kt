@@ -1,75 +1,99 @@
 package quest.pagebound.swvpn
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.InputStream
-import java.security.cert.CertificateFactory
-import java.util.zip.ZipInputStream
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.URI
+import java.util.UUID
+
+internal data class SwNode(val name: String, val server: String, val sni: String, val uuid: String) {
+    fun toJson() = JSONObject().put("name", name).put("server", server)
+        .put("sni", sni).put("uuid", uuid)
+    companion object {
+        fun fromJson(value: JSONObject) = SwNode(value.getString("name"), value.getString("server"),
+            value.getString("sni"), value.getString("uuid"))
+    }
+}
 
 internal object ProfileStore {
-    private val allowed = setOf("client.yaml", "server-ca.pem")
-    private val required = setOf("client.yaml")
-    private const val MAX_FILE = 1024 * 1024
-
     fun directory(context: Context) = File(context.filesDir, "sw-profile")
+    private fun prefs(context: Context) = context.getSharedPreferences("subscription", Context.MODE_PRIVATE)
+    fun isReady(context: Context) = File(directory(context), "client.yaml").isFile
+    fun url(context: Context): String = prefs(context).getString("url", "") ?: ""
+    fun selected(context: Context): Int = prefs(context).getInt("selected", 0)
+    fun updatedAt(context: Context): Long = prefs(context).getLong("updated", 0L)
+    fun nodes(context: Context): List<SwNode> = try {
+        val values = JSONArray(prefs(context).getString("nodes", "[]"))
+        List(values.length()) { SwNode.fromJson(values.getJSONObject(it)) }
+    } catch (_: Exception) { emptyList() }
 
-    fun isReady(context: Context) = required.all { File(directory(context), it).isFile }
+    fun save(context: Context, link: String, candidates: List<SwNode>) {
+        require(candidates.isNotEmpty()) { "В подписке нет прямых SW-хостов" }
+        val oldName = nodes(context).getOrNull(selected(context))?.name
+        val index = candidates.indexOfFirst { it.name == oldName }.takeIf { it >= 0 } ?: 0
+        writeClient(context, candidates[index])
+        val values = JSONArray()
+        candidates.forEach { values.put(it.toJson()) }
+        prefs(context).edit().putString("url", link).putString("nodes", values.toString())
+            .putInt("selected", index).putLong("updated", System.currentTimeMillis()).apply()
+    }
 
-    fun importZip(context: Context, input: InputStream) {
-        val stage = File(context.filesDir, "sw-profile-next")
-        stage.deleteRecursively()
-        check(stage.mkdir()) { "Не удалось создать временную папку" }
-        val found = mutableSetOf<String>()
-        try {
-            ZipInputStream(input).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val name = entry.name
-                    if (name !in allowed) continue
-                    require(found.add(name)) { "Повтор файла в архиве: $name" }
-                    val output = File(stage, name)
-                    output.outputStream().use { stream ->
-                        val buffer = ByteArray(8192)
-                        var total = 0
-                        while (true) {
-                            val count = zip.read(buffer)
-                            if (count < 0) break
-                            total += count
-                            require(total <= MAX_FILE) { "Слишком большой файл: $name" }
-                            stream.write(buffer, 0, count)
-                        }
-                    }
-                    zip.closeEntry()
-                }
-            }
-            require(found.containsAll(required)) { "В архиве отсутствует client.yaml" }
-            val config = JSONObject(File(stage, "client.yaml").readText())
-            for (field in listOf("server", "sni", "uuid")) {
-                require(config.optString(field).isNotBlank()) { "Нет поля $field" }
-            }
-            File(stage, "server-ca.pem").takeIf { it.isFile }?.inputStream()?.use {
-                CertificateFactory.getInstance("X.509").generateCertificate(it)
-            }
-            val live = directory(context)
-            val backup = File(context.filesDir, "sw-profile-old")
-            backup.deleteRecursively()
-            if (live.exists()) check(live.renameTo(backup)) { "Не удалось сохранить старый пакет" }
-            if (!stage.renameTo(live)) {
-                if (backup.exists()) backup.renameTo(live)
-                error("Не удалось применить новый пакет")
-            }
-            backup.deleteRecursively()
-        } finally {
-            stage.deleteRecursively()
+    fun select(context: Context, index: Int) {
+        val node = nodes(context).getOrNull(index) ?: error("SW-хост не найден")
+        writeClient(context, node)
+        prefs(context).edit().putInt("selected", index).apply()
+    }
+
+    fun revoke(context: Context) {
+        directory(context).deleteRecursively()
+        prefs(context).edit().remove("nodes").remove("selected").remove("updated").apply()
+    }
+
+    private fun writeClient(context: Context, node: SwNode) {
+        require(node.server.isNotBlank() && node.sni.isNotBlank()) { "Неполный SW-хост" }
+        UUID.fromString(node.uuid)
+        val config = JSONObject().put("mode", "fast").put("server", node.server)
+            .put("sni", node.sni).put("uuid", node.uuid).put("profile", "chrome_131")
+            .put("carrier", "h2-tunnel")
+            .put("shaping", JSONObject().put("session_rotate", "off"))
+        val folder = directory(context)
+        check(folder.isDirectory || folder.mkdirs()) { "Не удалось создать каталог профиля" }
+        val temporary = File(folder, "client-next.yaml")
+        temporary.writeText(config.toString())
+        val live = File(folder, "client.yaml")
+        if (!temporary.renameTo(live)) {
+            temporary.delete()
+            error("Не удалось сохранить профиль")
         }
+        File(folder, "server-ca.pem").delete()
+    }
+
+    fun runtimeConfig(context: Context): File {
+        val folder = directory(context)
+        val config = JSONObject(File(folder, "client.yaml").readText())
+        val endpoint = URI("sw://${config.getString("server")}")
+        val host = endpoint.host ?: error("Неверный адрес SW-сервера")
+        val port = endpoint.port
+        require(port in 1..65535) { "Неверный порт SW-сервера" }
+        val addresses = InetAddress.getAllByName(host)
+        val resolved = addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull()
+            ?: error("Не удалось определить IP SW-сервера")
+        val address = resolved.hostAddress
+        config.put("server", if (resolved is Inet4Address) "$address:$port" else "[$address]:$port")
+        return File(folder, "client-runtime.yaml").apply { writeText(config.toString()) }
     }
 
     fun tail(file: File, maximum: Int): String {
         if (!file.isFile) return "Журнал пока пуст"
-        require(file.length() <= MAX_FILE) { "Журнал слишком большой" }
-        val bytes = file.readBytes()
-        return String(bytes, (bytes.size - maximum).coerceAtLeast(0), bytes.size.coerceAtMost(maximum))
+        val length = file.length()
+        val bytes = file.inputStream().use { input ->
+            if (length > maximum) input.skip(length - maximum)
+            input.readBytes()
+        }
+        return String(bytes, Charsets.UTF_8)
     }
 }
 
