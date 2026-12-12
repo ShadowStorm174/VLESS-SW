@@ -8,15 +8,16 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import hev.htproxy.TProxyService
 import java.io.File
 import java.io.FileWriter
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A system VPN using SW as the only remote transport. */
@@ -60,30 +61,38 @@ class SwVpnService : VpnService() {
     }
 
     private fun runLoop() {
-        while (running.get()) {
-            try {
-                runSession()
-            } catch (error: Exception) {
-                if (running.get()) appendLog("Ошибка VPN: ${error.message}")
-            } finally {
-                closeSession()
+        try {
+            while (running.get()) {
+                try {
+                    runSession()
+                } catch (error: Exception) {
+                    if (running.get()) appendLog("Ошибка VPN: ${error.message}")
+                } finally {
+                    child?.destroy()
+                    child = null
+                }
+                if (running.get()) {
+                    // Keep the TUN route while restoring the SW transport.
+                    setStatus("переподключение")
+                    SystemClock.sleep(3000)
+                }
             }
-            if (running.get()) {
-                setStatus("переподключение")
-                SystemClock.sleep(3000)
-            }
+        } finally {
+            closeSession()
+            setStatus("остановлен")
         }
-        setStatus("остановлен")
     }
 
     private fun runSession() {
         val profile = ProfileStore.directory(this)
         val binary = File(applicationInfo.nativeLibraryDir, "libswclient.so")
         check(binary.canExecute()) { "SW-клиент недоступен для этой архитектуры" }
+        val port = ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val ready = CountDownLatch(1)
         val command = mutableListOf(
             binary.absolutePath,
             "-config", File(profile, "client.yaml").absolutePath,
-            "-listen", "127.0.0.1:19082"
+            "-listen", "127.0.0.1:$port"
         )
         File(profile, "server-ca.pem").takeIf { it.isFile }?.let {
             command.addAll(listOf("-root-ca", it.absolutePath))
@@ -92,23 +101,21 @@ class SwVpnService : VpnService() {
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
         child = process
         Thread {
-            process.inputStream.bufferedReader().useLines { lines -> lines.forEach(::appendLog) }
+            process.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    appendLog(line)
+                    if (line.trim() == "SOCKS5 listening on 127.0.0.1:$port") ready.countDown()
+                }
+            }
         }.start()
         val deadline = SystemClock.elapsedRealtime() + 20000
         while (running.get() && process.isAlive && SystemClock.elapsedRealtime() < deadline) {
-            try {
-                Socket().use { socket ->
-                    socket.connect(InetSocketAddress("127.0.0.1", 19082), 300)
-                }
-                break
-            } catch (_: Exception) {
-                SystemClock.sleep(250)
-            }
+            if (ready.await(250, TimeUnit.MILLISECONDS)) break
         }
         check(running.get() && process.isAlive) { "SW-клиент завершился до запуска VPN" }
-        check(SystemClock.elapsedRealtime() < deadline) { "SW-клиент не открыл локальный SOCKS5" }
+        check(ready.count == 0L) { "SW-клиент не открыл локальный SOCKS5" }
 
-        val descriptor = Builder()
+        if (tunnel == null) tunnel = Builder()
             .setSession("SW VPN")
             .setMtu(1500)
             .addAddress("198.18.0.1", 30)
@@ -119,7 +126,7 @@ class SwVpnService : VpnService() {
             .addDnsServer("2606:4700:4700::1111")
             .addDisallowedApplication(packageName)
             .establish() ?: error("Android не создал VPN-интерфейс")
-        tunnel = descriptor
+        val descriptor = tunnel ?: error("VPN-интерфейс потерян")
         val tunConfig = File(filesDir, "tun2socks.yml")
         tunConfig.writeText(
             """tunnel:
@@ -129,21 +136,16 @@ class SwVpnService : VpnService() {
   icmp: reply
 socks5:
   address: 127.0.0.1
-  port: 19082
+  port: $port
   udp: udp
 misc:
   log-level: warn
 """
         )
-        val nativeThread = Thread {
-            try {
-                if (!TProxyService.TProxyStartService(tunConfig.absolutePath, descriptor.fd)) {
-                    appendLog("tun2socks не запустился")
-                }
-            } catch (error: Throwable) {
-                appendLog("Ошибка tun2socks: ${error.message}")
-            }
-        }.also { it.start() }
+        if (TProxyService.TProxyIsRunning()) TProxyService.TProxyStopService()
+        check(TProxyService.TProxyStartService(tunConfig.absolutePath, descriptor.fd)) {
+            "tun2socks не запустился"
+        }
         val startDeadline = SystemClock.elapsedRealtime() + 5000
         while (running.get() && process.isAlive && !TProxyService.TProxyIsRunning() &&
             SystemClock.elapsedRealtime() < startDeadline) {
@@ -154,7 +156,6 @@ misc:
         while (running.get() && process.isAlive && TProxyService.TProxyIsRunning()) {
             SystemClock.sleep(1000)
         }
-        nativeThread.interrupt()
         if (running.get()) error("SW-соединение или VPN-интерфейс прервались")
     }
 
@@ -174,20 +175,19 @@ misc:
             try { connectivity?.unregisterNetworkCallback(it) } catch (_: Exception) { }
         }
         callback = null
-        closeSession()
+        child?.destroy()
         worker?.interrupt()
-        setStatus("остановлен")
+        setStatus("отключение")
     }
 
     private fun registerNetworkChanges() {
         connectivity = getSystemService(ConnectivityManager::class.java)
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
         callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 synchronized(this@SwVpnService) {
+                    val physical = connectivity?.getNetworkCapabilities(network)
+                        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
+                    if (!physical) return
                     if (lastNetwork != null && lastNetwork != network) child?.destroy()
                     lastNetwork = network
                 }
@@ -201,7 +201,7 @@ misc:
                 }
             }
         }
-        connectivity?.registerNetworkCallback(request, callback!!)
+        connectivity?.registerDefaultNetworkCallback(callback!!)
     }
 
     private fun setStatus(value: String) {

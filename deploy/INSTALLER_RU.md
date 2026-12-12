@@ -35,7 +35,6 @@ sudo swctl logs phone
 sudo swctl restart phone
 sudo swctl update phone
 sudo swctl export phone
-sudo swctl host phone
 sudo swctl uninstall phone
 ```
 
@@ -45,7 +44,7 @@ sudo swctl uninstall phone
 
 SW-сервер использует отдельный UUID, связанный с выбранным пользователем панели. Самостоятельное приложение из ветки `android-app` импортирует личный ZIP и подключается напрямую к SW. Для такого подключения Host, подписка INCY и локальный VLESS-адаптер не нужны.
 
-Если нужен прежний вариант через хост Remnawave, команда `swctl host phone` выводит параметры локального VLESS-моста. Это отдельный режим использования; сам Android-клиент от него не зависит.
+Старый Android companion не принимает новый профиль без локального TLS-ключа. Для прямого подключения установите приложение SW VPN из ветки `android-app`.
 
 ## Ограничения
 

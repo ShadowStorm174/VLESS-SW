@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Interactive, isolated SW deployment beside an existing Remnawave install.
 
-No Remnawave, Caddy, or eGames files are modified. The panel Host is configured
-in its UI after this tool prints the exact values to enter.
+No Remnawave, Caddy, or eGames files are modified. Android builds take place
+on the user's computer; this tool only builds and runs the SW server.
 """
 
 import argparse
@@ -299,7 +299,7 @@ def install(name=None):
         raise ValueError(f"Каталог заглушки не найден: {decoy}")
     username = ask("Имя пользователя Remnawave")
     db_container = ask("Контейнер PostgreSQL Remnawave", "remnawave-db")
-    user_id, panel_uuid, status = panel_user(username, db_container)
+    user_id, _, status = panel_user(username, db_container)
     sw_uuid = str(uuid.uuid4())
     print(f"\nПроверено: {username} (ID {user_id}), статус {status}.")
     print(f"SW: TCP/{port}, SNI {sni}, отдельный UUID создан.")
@@ -312,7 +312,6 @@ def install(name=None):
     with tempfile.TemporaryDirectory(prefix="sw-build-") as temporary:
         stage = pathlib.Path(temporary)
         build("./cmd/sw-server", stage / "sw-server", "linux", arch)
-        build("./cmd/sw-localcert", stage / "sw-localcert", "linux", arch)
         if run("getent", "group", "vless-sw", check=False):
             run("groupadd", "--system", "vless-sw")
         if run("getent", "passwd", "vless-sw", check=False):
@@ -328,12 +327,6 @@ def install(name=None):
             os.chmod(executable_dir / binary, 0o755)
         shutil.copy2(REPO / "scripts" / "remnawave-sw-sync.py", executable_dir / "remnawave-sw-sync.py")
         copy_cert_pair(directory, cert, key, "initial")
-        local = directory / "local"
-        local.mkdir(mode=0o700)
-        pin_output = run(str(stage / "sw-localcert"), "-out", str(local), capture=True)
-        pin = pin_output.removeprefix("pinnedPeerCertSha256=")
-        if not re.fullmatch(r"[a-f0-9]{64}", pin):
-            raise RuntimeError("Генератор не вернул SHA-256 отпечаток")
         server_config = {
             "listen": f":{port}", "outbound": "freedom",
             "certs": [{"sni": sni, "cert": str(directory / "tls/current/fullchain.pem"),
@@ -347,8 +340,8 @@ def install(name=None):
         write_private(directory / "state.json", json.dumps({"user": user_id, "sw": sw_uuid}) + "\n")
         manifest = {"name": name, "username": username, "port": port, "sni": sni, "public_address": address,
                     "cert_source": str(cert), "key_source": str(key), "root_ca": str(ca) if ca else None,
-                    "db_container": db_container, "panel_uuid": panel_uuid,
-                    "sw_uuid": sw_uuid, "pin": pin, "decoy": str(decoy)}
+                    "db_container": db_container,
+                    "sw_uuid": sw_uuid, "decoy": str(decoy)}
         write_private(directory / "install.json", json.dumps(manifest, indent=2) + "\n")
         validate_server_binary(executable_dir / "sw-server", directory / "server.yaml", sw_uuid)
     unit = f'''[Unit]
@@ -413,9 +406,7 @@ WantedBy=timers.target
     bundle = generate_bundle(name, manifest)
     print(f"\nУстановлено: {service(name)}; панель и Caddy не менялись.")
     print(f"Личный пакет Android: {bundle}")
-    print(f"Remnawave Host: NL · SW, 127.0.0.1:19082, TLS, SNI localhost")
-    print(f"Pinned Peer Cert SHA256: {pin}")
-    print("Откройте TCP-порт в firewall и настройте Host по README-RU.txt в архиве.")
+    print("Откройте TCP-порт в firewall и импортируйте профиль в SW VPN.")
 
 
 def cert_sync(name):
@@ -486,6 +477,7 @@ def update(name):
             for filename in replacements:
                 (target / f"{filename}.previous").unlink(missing_ok=True)
                 (target / f"{filename}.next").unlink(missing_ok=True)
+        (target / "sw-client-android-arm64").unlink(missing_ok=True)
     print(f"Обновлено: {name}; новый пакет: {generate_bundle(name, manifest)}")
 
 
@@ -494,18 +486,6 @@ def show(name):
     print(f"SW {name}: {manifest['public_address']}:{manifest['port']}, SNI {manifest['sni']}")
     run("systemctl", "--no-pager", "--full", "status", service(name), check=False)
     run("systemctl", "--no-pager", "--full", "status", f"vless-sw-{name}-sync.timer", check=False)
-
-
-def show_host(name):
-    manifest = read_manifest(name)
-    print(f"Remnawave Host для {manifest['username']}:")
-    print("  Remark: NL · SW")
-    print("  Address: 127.0.0.1; Port: 19082")
-    print("  Security Layer: TLS; SNI: localhost")
-    print(f"  Pinned Peer Cert SHA256: {manifest['pin']}")
-    print("  Internal Squad: отдельный тестовый сквад; формат: XRAY_JSON")
-    print("  Mapper: unset settings.vnext.0.users.0.flow")
-    print("          unset streamSettings.tlsSettings.fingerprint")
 
 
 def uninstall(name):
@@ -533,7 +513,7 @@ def uninstall(name):
     (BUNDLES / f"{name}-android.zip").unlink(missing_ok=True)
     shutil.rmtree(directory)
     shutil.rmtree(executable_dir)
-    print(f"Удалён инстанс {name}. Host Remnawave, если он создан, удалите в панели.")
+    print(f"Удалён инстанс {name}.")
 
 
 def menu():
@@ -541,7 +521,7 @@ def menu():
     while True:
         names = sorted(p.name for p in BASE.iterdir() if (p / "install.json").is_file()) if BASE.exists() else []
         print("\nSW + Remnawave | установки: " + (", ".join(names) or "нет"))
-        print("1. Установить отдельный SW\n2. Статус\n3. Журнал\n4. Перезапуск\n5. Обновить из Git\n6. Создать пакет Android\n7. Параметры Host Remnawave\n8. Удалить инстанс SW\n0. Выход")
+        print("1. Установить отдельный SW\n2. Статус\n3. Журнал\n4. Перезапуск\n5. Обновить из Git\n6. Создать профиль SW VPN\n7. Удалить инстанс SW\n0. Выход")
         choice = ask("Выбор")
         if choice == "0":
             return
@@ -557,8 +537,7 @@ def menu():
                 run("systemctl", "restart", service(name))
             elif choice == "5": update(name)
             elif choice == "6": print(generate_bundle(name, read_manifest(name)))
-            elif choice == "7": show_host(name)
-            elif choice == "8": uninstall(name)
+            elif choice == "7": uninstall(name)
             else: print("Неизвестный пункт")
         except (ValueError, OSError, subprocess.CalledProcessError, RuntimeError) as error:
             print(f"Ошибка: {error}", file=sys.stderr)
@@ -566,7 +545,7 @@ def menu():
 
 def main():
     parser = argparse.ArgumentParser(description="Управление SW рядом с Remnawave")
-    parser.add_argument("command", nargs="?", choices=["install", "status", "logs", "restart", "update", "export", "host", "uninstall", "cert-sync"])
+    parser.add_argument("command", nargs="?", choices=["install", "status", "logs", "restart", "update", "export", "uninstall", "cert-sync"])
     parser.add_argument("name", nargs="?")
     args = parser.parse_args()
     if not args.command:
@@ -587,7 +566,6 @@ def main():
     elif args.command == "export":
         require_root()
         print(generate_bundle(args.name, read_manifest(args.name)))
-    elif args.command == "host": show_host(args.name)
     elif args.command == "uninstall": uninstall(args.name)
     elif args.command == "cert-sync": cert_sync(args.name)
 

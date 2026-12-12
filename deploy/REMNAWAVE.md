@@ -38,22 +38,14 @@ datagrams. This validates transport compatibility; the actual Remnawave Node
 profile and the target application's packet encoding still need an end-to-end
 check before routing live user traffic.
 
-## INCY / Xray-compatible client test
+## Direct Android client
 
-INCY can test the SW carrier through its Xray-compatible VLESS bridge; it does
-not speak the SW wire protocol natively. Start `sw-client` with
-`-vless-listen 127.0.0.1:1081`, then import
-`configs/xray-local-vless.example.json` as a raw Xray JSON configuration in
-INCY. Keep the example's VLESS UUID identical to the SW client UUID unless
-`local_vless_uuid` is configured. The JSON
-creates a loopback SOCKS inbound at `127.0.0.1:1080` and sends its TCP and UDP
-proxy requests to the adapter. Keep both listeners on loopback.
-
-This test checks the INCY/Xray-to-adapter path and the SW carrier. For the
-Samsung test host delivered through a Remnawave subscription, see
-[Remnawave → INCY → SW](remnawave-incy.md).
+For a direct SW connection from Android, use the independent Kotlin VPN app
+on the [android-app branch](https://github.com/ShadowStorm174/VLESS-SW/tree/android-app).
+That path does not use this Xray outbound bridge.
 
 Remnawave documentation describes a Config Profile as a full Xray configuration
 template where inbounds and other Xray settings can be edited. Check the
 current docs for the installed panel version before applying a profile:
 [Config Profiles](https://docs.rw/learn-en/config-profiles/).
+

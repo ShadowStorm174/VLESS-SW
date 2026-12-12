@@ -85,6 +85,15 @@ func main() {
 		fmt.Printf("session rotation enabled: %s\n", cfg.Shaping.SessionRotate)
 	}
 	defer managed.Close()
+	if active, ok := managed.(interface{ Done() <-chan struct{} }); ok {
+		go func() {
+			select {
+			case <-active.Done():
+				stop()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	if *vlessListen != "" {
 		rawTunnel, ok := managed.(vlesscompat.RawTunnel)
 		if !ok {
@@ -121,22 +130,18 @@ func main() {
 			}
 			bridge.Identity = &vlesscompat.Identity{Local: local, Remote: remote}
 		}
-		if active, ok := managed.(interface{ Done() <-chan struct{} }); ok {
-			go func() {
-				select {
-				case <-active.Done():
-					stop()
-				case <-ctx.Done():
-				}
-			}()
-		}
 		if err := bridge.Serve(ctx, listener); err != nil {
 			fatal("VLESS adapter: ", err)
 		}
 		return
 	}
-	fmt.Printf("SOCKS5 listening on %s\n", *listen)
-	if err := (&socks5.Server{Tunnel: managed}).ListenAndServe(ctx, *listen); err != nil {
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		fatal("SOCKS5 listen: ", err)
+	}
+	defer listener.Close()
+	fmt.Printf("SOCKS5 listening on %s\n", listener.Addr())
+	if err := (&socks5.Server{Tunnel: managed}).Serve(ctx, listener); err != nil {
 		fatal("SOCKS5 server: ", err)
 	}
 }
@@ -145,3 +150,4 @@ func fatal(prefix string, err error) {
 	fmt.Fprintln(os.Stderr, prefix, err)
 	os.Exit(1)
 }
+
