@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""Interactive, isolated SW deployment beside an existing Remnawave install.
-
-No Remnawave, Caddy, or eGames files are modified. Android builds take place
-on the user's computer; this tool only builds and runs the SW server.
-"""
+"""Interactive SW server beside Remnawave; Android builds stay on the PC."""
 
 import argparse
+import getpass
 import hashlib
 import ipaddress
 import json
@@ -19,13 +16,14 @@ import subprocess
 import sys
 import tempfile
 import uuid
-import zipfile
+import urllib.error
+import urllib.parse
+import urllib.request
 
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BASE = pathlib.Path("/etc/vless-sw/instances")
 BIN_BASE = pathlib.Path("/usr/local/libexec/vless-sw")
-BUNDLES = pathlib.Path("/root/vless-sw-bundles")
 UNITS = pathlib.Path("/etc/systemd/system")
 GO_IMAGE = "golang:1.26"
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,20}\Z")
@@ -235,40 +233,84 @@ def copy_decoy(source, target):
     os.chmod(target, 0o750)
 
 
-def generate_bundle(name, manifest):
-    BUNDLES.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(BUNDLES, 0o700)
-    client = {
-        "server": f"{manifest['public_address']}:{manifest['port']}",
-        "sni": manifest["sni"], "uuid": manifest["sw_uuid"], "mode": "fast",
-        "carrier": "h2-tunnel", "shaping": {"session_rotate": "off"},
-    }
-    private_ca = manifest.get("root_ca")
-    cert_source = manifest.get("cert_source")
-    if not private_ca and cert_source and self_signed(pathlib.Path(cert_source)):
-        private_ca = cert_source
-    guide = f'''Личный SW-профиль: {name}
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, new_url):
+        raise ValueError("Панель перенаправила API-запрос; проверьте её URL")
 
-Импортируйте этот ZIP в самостоятельное Android-приложение SW VPN.
-Приложение и его сборка находятся в ветке android-app репозитория VLESS-SW.
-На сервере собирается и запускается только SW-сервер.
 
-Архив содержит личный UUID. Не публикуйте его.
-При отключении пользователя Remnawave серверный доступ к SW прекращается.
-'''
-    bundle = BUNDLES / f"{name}-android.zip"
-    temp = BUNDLES / f".{name}-{uuid.uuid4().hex}.zip"
+def panel_api(base_url, token, method, path, body=None):
+    payload = json.dumps(body).encode("utf-8") if body is not None else None
+    request = urllib.request.Request(
+        base_url + path, data=payload, method=method,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
+                 "Content-Type": "application/json"},
+    )
     try:
-        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("client.yaml", json.dumps(client, indent=2) + "\n")
-            if private_ca:
-                archive.write(private_ca, "server-ca.pem")
-            archive.writestr("README-RU.txt", guide)
-        os.chmod(temp, 0o600)
-        os.replace(temp, bundle)
-    finally:
-        temp.unlink(missing_ok=True)
-    return bundle
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
+            data = response.read(2 * 1024 * 1024 + 1)
+            if len(data) > 2 * 1024 * 1024:
+                raise ValueError("Ответ панели слишком велик")
+            if not data:
+                return None
+            return json.loads(data).get("response")
+    except urllib.error.HTTPError as error:
+        raise ValueError(f"API Remnawave: HTTP {error.code} ({method} {path})") from error
+
+
+def publish(name):
+    """Clone a Host with the user's squad, then expose this native SW endpoint in Base64 only."""
+    require_root()
+    manifest = read_manifest(name)
+    panel_url = ask("URL панели Remnawave", manifest.get("panel_url")).rstrip("/")
+    parsed = urllib.parse.urlsplit(panel_url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.path:
+        raise ValueError("Нужен HTTPS URL панели без пути")
+    token = getpass.getpass("API-токен Remnawave (не сохраняется): ").strip()
+    if not token:
+        raise ValueError("Нужен API-токен Remnawave")
+    host_uuid = manifest.get("host_uuid")
+    if not host_uuid:
+        hosts = panel_api(panel_url, token, "GET", "/api/hosts")
+        if not isinstance(hosts, list) or not hosts:
+            raise ValueError("Панель не вернула список хостов")
+        print("Выберите Host, уже доступный пользователю в нужном скваде:")
+        for index, host in enumerate(hosts, 1):
+            print(f"{index}. {host['remark']}")
+        chosen = int(ask("Номер Host-источника")) - 1
+        if chosen not in range(len(hosts)):
+            raise ValueError("Неверный номер Host")
+        source_uuid = str(uuid.UUID(hosts[chosen]["uuid"]))
+        clone = panel_api(panel_url, token, "POST", "/api/hosts/actions/clone",
+                          {"cloneFromUuid": source_uuid})
+        if not isinstance(clone, dict):
+            raise ValueError("Панель не вернула созданный Host")
+        clone_uuid = clone.get("uuid") or (clone.get("host") or {}).get("uuid")
+        if not clone_uuid:
+            raise ValueError("Панель не вернула UUID созданного Host")
+        host_uuid = str(uuid.UUID(clone_uuid))
+    changes = {
+        "uuid": host_uuid, "remark": f"SW VPN · {name}",
+        "address": manifest["public_address"], "port": manifest["port"],
+        "sni": manifest["sni"], "securityLayer": "TLS", "isDisabled": False,
+        "isHidden": False,
+        "excludeFromSubscriptionTypes": ["XRAY_JSON", "MIHOMO", "STASH", "CLASH", "SINGBOX"],
+        "pinnedPeerCertSha256": None,
+        "verifyPeerCertByName": manifest["sni"],
+    }
+    try:
+        panel_api(panel_url, token, "PATCH", "/api/hosts", changes)
+    except Exception:
+        if not manifest.get("host_uuid"):
+            try:
+                panel_api(panel_url, token, "DELETE", f"/api/hosts/{host_uuid}")
+            except Exception:
+                print("Не удалось удалить неготовый Host; проверьте панель", file=sys.stderr)
+        raise
+    manifest["host_uuid"] = host_uuid
+    manifest["panel_url"] = panel_url
+    write_private(instance_dir(name) / "install.json", json.dumps(manifest, indent=2) + "\n")
+    print("SW-хост добавлен в формат Base64 подписки Remnawave.")
+    print("В Android-приложении вставьте существующую ссылку подписки пользователя.")
 
 
 def install(name=None):
@@ -287,22 +329,17 @@ def install(name=None):
     cert = ask_path("Путь к существующему fullchain.pem")
     key = ask_path("Путь к существующему privkey.pem")
     verify_cert(cert, key)
-    ca_input = ask("Путь к CA PEM, если сертификат частный (иначе Enter)")
-    ca = pathlib.Path(ca_input).expanduser().resolve() if ca_input else None
-    if ca and (not ca.is_file() or not os.access(ca, os.R_OK)):
-        raise ValueError(f"CA PEM не найден: {ca}")
-    if ca is None and self_signed(cert):
-        ca = cert
-        print("Обнаружен самоподписанный сертификат: добавлю его в личный пакет Android.")
+    if self_signed(cert):
+        raise ValueError("Для приложения по подписке нужен публично доверенный TLS-сертификат")
     decoy = pathlib.Path(ask("Каталог сайта-заглушки", "/var/www/decoy")).resolve()
     if not decoy.is_dir():
         raise ValueError(f"Каталог заглушки не найден: {decoy}")
     username = ask("Имя пользователя Remnawave")
     db_container = ask("Контейнер PostgreSQL Remnawave", "remnawave-db")
-    user_id, _, status = panel_user(username, db_container)
-    sw_uuid = str(uuid.uuid4())
+    user_id, panel_uuid, status = panel_user(username, db_container)
+    sw_uuid = panel_uuid
     print(f"\nПроверено: {username} (ID {user_id}), статус {status}.")
-    print(f"SW: TCP/{port}, SNI {sni}, отдельный UUID создан.")
+    print(f"SW: TCP/{port}, SNI {sni}, UUID пользователя Remnawave.")
     if ask("Установить, не затрагивая Caddy и Remnawave? (да/нет)", "нет").lower() != "да":
         print("Отменено до записи файлов")
         return
@@ -339,7 +376,7 @@ def install(name=None):
         shutil.chown(directory / "server.yaml", group="vless-sw")
         write_private(directory / "state.json", json.dumps({"user": user_id, "sw": sw_uuid}) + "\n")
         manifest = {"name": name, "username": username, "port": port, "sni": sni, "public_address": address,
-                    "cert_source": str(cert), "key_source": str(key), "root_ca": str(ca) if ca else None,
+                    "cert_source": str(cert), "key_source": str(key),
                     "db_container": db_container,
                     "sw_uuid": sw_uuid, "decoy": str(decoy)}
         write_private(directory / "install.json", json.dumps(manifest, indent=2) + "\n")
@@ -403,10 +440,14 @@ WantedBy=timers.target
     run("systemctl", "enable", "--now", f"vless-sw-{name}-sync.timer")
     run("systemctl", "start", f"vless-sw-{name}-sync.service")
     run("systemctl", "enable", "--now", f"vless-sw-{name}-cert.timer")
-    bundle = generate_bundle(name, manifest)
-    print(f"\nУстановлено: {service(name)}; панель и Caddy не менялись.")
-    print(f"Личный пакет Android: {bundle}")
-    print("Откройте TCP-порт в firewall и импортируйте профиль в SW VPN.")
+    print(f"\nУстановлено: {service(name)}")
+    print("Откройте TCP-порт в firewall; затем добавьте SW-хост в подписку.")
+    if ask("Создать SW-хост в Remnawave сейчас? (да/нет)", "да").lower() == "да":
+        try:
+            publish(name)
+        except (ValueError, OSError, urllib.error.URLError) as error:
+            print(f"SW-сервер работает, хост не опубликован: {error}", file=sys.stderr)
+            print(f"Повторите: swctl publish {name}")
 
 
 def cert_sync(name):
@@ -478,7 +519,7 @@ def update(name):
                 (target / f"{filename}.previous").unlink(missing_ok=True)
                 (target / f"{filename}.next").unlink(missing_ok=True)
         (target / "sw-client-android-arm64").unlink(missing_ok=True)
-    print(f"Обновлено: {name}; новый пакет: {generate_bundle(name, manifest)}")
+    print(f"Обновлено: {name}; ссылка подписки Remnawave остаётся прежней")
 
 
 def show(name):
@@ -497,11 +538,20 @@ def uninstall(name):
         raise ValueError("Каталог установки является ссылкой; удаление отменено")
     if directory.resolve().parent != BASE.resolve() or executable_dir.resolve().parent != BIN_BASE.resolve():
         raise ValueError("Путь выходит за пределы управляемых каталогов")
-    print(f"Будут удалены только служба SW {name}, её файлы и личный пакет Android.")
-    print(f"Пользователь {manifest['username']}, панель Remnawave и Caddy не затрагиваются.")
+    print(f"Будут удалены служба SW {name} и её файлы.")
+    print(f"Пользователь {manifest['username']} и Caddy не затрагиваются.")
+    if manifest.get("host_uuid"):
+        print("Host подписки можно удалить через API панели при удалении SW.")
     if ask("Для удаления введите имя установки") != name:
         print("Отменено")
         return
+    if manifest.get("host_uuid") and manifest.get("panel_url"):
+        token = getpass.getpass("API-токен Remnawave для удаления Host (Enter — оставить Host): ").strip()
+        if token:
+            panel_api(manifest["panel_url"], token, "DELETE", f"/api/hosts/{manifest['host_uuid']}")
+            print("Host удалён из Remnawave")
+        else:
+            print("Host остаётся в Remnawave; удалите его вручную")
     for timer in (f"vless-sw-{name}-sync.timer", f"vless-sw-{name}-cert.timer"):
         run("systemctl", "disable", "--now", timer)
     run("systemctl", "stop", service(name), check=False)
@@ -510,7 +560,6 @@ def uninstall(name):
                  f"vless-sw-{name}-cert.timer"):
         (UNITS / unit).unlink(missing_ok=True)
     run("systemctl", "daemon-reload")
-    (BUNDLES / f"{name}-android.zip").unlink(missing_ok=True)
     shutil.rmtree(directory)
     shutil.rmtree(executable_dir)
     print(f"Удалён инстанс {name}.")
@@ -521,7 +570,7 @@ def menu():
     while True:
         names = sorted(p.name for p in BASE.iterdir() if (p / "install.json").is_file()) if BASE.exists() else []
         print("\nSW + Remnawave | установки: " + (", ".join(names) or "нет"))
-        print("1. Установить отдельный SW\n2. Статус\n3. Журнал\n4. Перезапуск\n5. Обновить из Git\n6. Создать профиль SW VPN\n7. Удалить инстанс SW\n0. Выход")
+        print("1. Установить отдельный SW\n2. Статус\n3. Журнал\n4. Перезапуск\n5. Обновить из Git\n6. Добавить SW-хост в подписку\n7. Удалить инстанс SW\n0. Выход")
         choice = ask("Выбор")
         if choice == "0":
             return
@@ -536,7 +585,7 @@ def menu():
                 read_manifest(name)
                 run("systemctl", "restart", service(name))
             elif choice == "5": update(name)
-            elif choice == "6": print(generate_bundle(name, read_manifest(name)))
+            elif choice == "6": publish(name)
             elif choice == "7": uninstall(name)
             else: print("Неизвестный пункт")
         except (ValueError, OSError, subprocess.CalledProcessError, RuntimeError) as error:
@@ -545,7 +594,7 @@ def menu():
 
 def main():
     parser = argparse.ArgumentParser(description="Управление SW рядом с Remnawave")
-    parser.add_argument("command", nargs="?", choices=["install", "status", "logs", "restart", "update", "export", "uninstall", "cert-sync"])
+    parser.add_argument("command", nargs="?", choices=["install", "status", "logs", "restart", "update", "publish", "uninstall", "cert-sync"])
     parser.add_argument("name", nargs="?")
     args = parser.parse_args()
     if not args.command:
@@ -563,9 +612,7 @@ def main():
         read_manifest(args.name)
         run("systemctl", "restart", service(args.name))
     elif args.command == "update": update(args.name)
-    elif args.command == "export":
-        require_root()
-        print(generate_bundle(args.name, read_manifest(args.name)))
+    elif args.command == "publish": publish(args.name)
     elif args.command == "uninstall": uninstall(args.name)
     elif args.command == "cert-sync": cert_sync(args.name)
 

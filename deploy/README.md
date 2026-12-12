@@ -4,8 +4,9 @@ For an existing Remnawave installation, use the
 [Russian interactive installer guide](INSTALLER_RU.md).
 The standalone Android VPN app is developed on the
 [android-app branch](https://github.com/ShadowStorm174/VLESS-SW/tree/android-app).
-The server installer builds only SW server binaries and exports a private
-connection profile for the app.
+The server installer builds only SW server binaries. The Android app imports
+the user's existing Remnawave subscription URL; the installer publishes a
+separate SW Host in that subscription.
 
 ## Install from source on Linux
 
