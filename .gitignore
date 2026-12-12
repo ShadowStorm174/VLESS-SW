@@ -1,5 +1,7 @@
 *.exe
 *.test
+*.pyc
+__pycache__/
 coverage.out
 /dist/
 /bin/
@@ -9,3 +11,4 @@ coverage.out
 /server.yaml
 /sw-*.exe
 /sw-*.test
+
